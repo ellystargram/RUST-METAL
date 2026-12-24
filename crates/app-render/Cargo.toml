@@ -1,0 +1,22 @@
+[package]
+name = "app-render"
+description = "wgpu + egui-wgpu renderer with a ViewportPass hook for host 3D content."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui.workspace = true
+egui-wgpu.workspace = true
+pollster.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

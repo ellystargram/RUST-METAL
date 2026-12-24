@@ -1,0 +1,5 @@
+[toolchain]
+# Compatible with MSRV 1.95 and the verified stack on rustc 1.100.1.
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

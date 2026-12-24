@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/app-core",
+    "crates/app-ui",
+    "crates/app-render",
+    "crates/app-shell",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/ellystargram/RUST-METAL"
+authors = ["GIO CHOI"]
+publish = false
+
+[workspace.dependencies]
+app-core = { path = "crates/app-core", version = "0.1.0" }
+app-ui = { path = "crates/app-ui", version = "0.1.0" }
+app-render = { path = "crates/app-render", version = "0.1.0" }
+
+wgpu = "30.0.2"
+winit = "0.30.13"
+egui = { version = "0.38.1", default-features = true, features = ["default_fonts"] }
+egui-wgpu = "0.38.1"
+egui-winit = "0.38.1"
+pollster = "1.0.3"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
+thiserror = "2.0.24"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
