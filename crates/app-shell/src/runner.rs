@@ -5,7 +5,10 @@ use std::sync::Arc;
 use app_core::AppCore;
 use app_core::ViewportMode;
 use app_render::{Renderer, RendererConfig, ScreenDescriptor, logical_rect_to_physical};
-use app_ui::{ShellChrome, WindowChromeRequest, draw_shell, suppress_alt_text_events};
+use app_ui::{
+    FontSource, ShellChrome, WindowChromeRequest, draw_shell, install_fonts,
+    suppress_alt_text_events,
+};
 use tracing::{error, info};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -45,6 +48,21 @@ pub fn run_app(config: ShellConfig, mut app: impl HostApp + 'static) -> Result<(
     let event_loop = EventLoop::new().map_err(|err| ShellError::EventLoop(err.to_string()))?;
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
 
+    let egui_ctx = egui::Context::default();
+    let font_report = install_fonts(&egui_ctx);
+    match &font_report.source {
+        FontSource::Os { path, face_index } => {
+            info!(
+                path = %path.display(),
+                face_index,
+                "installed OS Korean font with bundled Pretendard fallback"
+            );
+        }
+        FontSource::BundledPretendard => {
+            info!("installed bundled Pretendard Korean font");
+        }
+    }
+
     let mut runner = Runner {
         config,
         app,
@@ -52,7 +70,7 @@ pub fn run_app(config: ShellConfig, mut app: impl HostApp + 'static) -> Result<(
         chrome,
         window: None,
         renderer: None,
-        egui_ctx: egui::Context::default(),
+        egui_ctx,
         egui_state: None,
         error: None,
         last_viewport_rect: None,

@@ -1,3 +1,8 @@
 # Keep LF in the working tree on every OS so `rustfmt` newline_style=Unix
 # and `cargo fmt --check` agree on Windows runners (Git autocrlf).
 * text=auto eol=lf
+
+# Font binaries must never go through CRLF conversion.
+*.ttf binary
+*.ttc binary
+*.otf binary

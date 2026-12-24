@@ -3,11 +3,15 @@
 //! This crate draws the split titlebar and tab bar, launcher, floating glass
 //! islands, and theme/shortcut registries. It depends on `app-core` action ids
 //! and on `egui`, and stays decoupled from `wgpu`, `winit`, and host internals.
+//! Korean UI text uses an OS font when one is readable, otherwise the bundled
+//! Pretendard Regular fallback. Hosts should call [`install_fonts`] once on the
+//! egui context at startup.
 
 #![deny(missing_docs)]
 
 mod chrome;
 mod drawers;
+mod fonts;
 mod glass;
 mod hover_pan;
 mod launcher;
@@ -22,6 +26,11 @@ mod toolbar;
 
 pub use chrome::{ShellFrameOutput, WindowChromeRequest, tab_uses_accent};
 pub use drawers::{COLLAPSE_DELAY_SECS, DrawerLayout, DrawerSide, HoverPeekDrawer};
+pub use fonts::{
+    BUNDLED_KOREAN_FONT_NAME, FontInstallReport, FontSource, OS_KOREAN_FONT_NAME,
+    build_font_definitions, build_font_definitions_with_report, install_fonts,
+    system_korean_font_candidates,
+};
 pub use hover_pan::{DEADZONE_FRACTION, EDGE_FRACTION, hover_pan_delta, pan_hints};
 pub use launcher::{
     LauncherLayout, LauncherModel, RecentDocument, RecentViewMode, TemplateCard, cards_for_kind,
