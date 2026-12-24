@@ -7,9 +7,10 @@ use app_ui::{
     DrawerSide, HoverPeekDrawer, LauncherLayout, LauncherModel, PanelLayout, RecentDocument,
     RibbonCollapse, RibbonGroup, RibbonIsland, ShellChrome, Shortcut, ShortcutRegistry, ThemeKind,
     ThemeRegistry, cards_for_kind, hover_pan_delta, launcher_layout, parse_key, run_headless_frame,
-    suppress_alt_text_events, tab_uses_accent, tokens_for, tokens_for_tab,
+    shortcut_actions_from_events, shortcut_allows_repeat, suppress_alt_text_events,
+    tab_uses_accent, tokens_for, tokens_for_tab,
 };
-use egui::{Event, Key, Modifiers};
+use egui::{Event, ImeEvent, Key, Modifiers};
 
 #[test]
 fn shortcut_registry_lookup_and_replace() {
@@ -102,11 +103,118 @@ fn option_text_events_are_suppressed_while_alt_is_held() {
         Event::Text("®".into()),
         Event::Copy,
     ];
-    suppress_alt_text_events(&mut events, true);
+    let mut alt_held = true;
+    suppress_alt_text_events(&mut events, &mut alt_held);
     assert_eq!(events, vec![Event::Copy]);
     let mut kept = vec![Event::Text("a".into())];
-    suppress_alt_text_events(&mut kept, false);
+    let mut alt_released = false;
+    suppress_alt_text_events(&mut kept, &mut alt_released);
     assert_eq!(kept.len(), 1);
+}
+
+#[test]
+fn same_frame_text_before_and_after_option_release() {
+    let mut alt_mods = Modifiers::NONE;
+    alt_mods.alt = true;
+    let mut events = vec![
+        Event::ModifiersChanged(alt_mods),
+        Event::Text("®".into()),
+        Event::Ime(ImeEvent::Commit("®".into())),
+        Event::ModifiersChanged(Modifiers::NONE),
+        Event::Text("a".into()),
+        Event::Ime(ImeEvent::Commit("한".into())),
+    ];
+    let mut alt_held = false;
+    suppress_alt_text_events(&mut events, &mut alt_held);
+    assert!(!alt_held);
+    assert_eq!(
+        events,
+        vec![
+            Event::ModifiersChanged(alt_mods),
+            Event::ModifiersChanged(Modifiers::NONE),
+            Event::Text("a".into()),
+            Event::Ime(ImeEvent::Commit("한".into())),
+        ]
+    );
+}
+
+#[test]
+fn ime_passes_through_when_alt_is_not_held() {
+    let mut events = vec![
+        Event::Ime(ImeEvent::Preedit {
+            text: "한".into(),
+            active_range_chars: None,
+        }),
+        Event::Ime(ImeEvent::Commit("한".into())),
+        Event::Text("한".into()),
+    ];
+    let original = events.clone();
+    let mut alt_held = false;
+    suppress_alt_text_events(&mut events, &mut alt_held);
+    assert_eq!(events, original);
+}
+
+#[test]
+fn focus_loss_clears_alt_held_so_later_text_passes() {
+    let mut events = vec![Event::WindowFocused(false), Event::Text("a".into())];
+    let mut alt_held = true;
+    suppress_alt_text_events(&mut events, &mut alt_held);
+    assert!(!alt_held);
+    assert_eq!(
+        events,
+        vec![Event::WindowFocused(false), Event::Text("a".into())]
+    );
+}
+
+#[test]
+fn key_repeat_does_not_fire_toggle_or_tab_shortcuts() {
+    let chrome = ShellChrome::foundation_default();
+    let mut primary = Modifiers::NONE;
+    primary.command = true;
+    primary.ctrl = true;
+    let repeat_new_tab = Event::Key {
+        key: Key::T,
+        physical_key: Some(Key::T),
+        pressed: true,
+        repeat: true,
+        modifiers: primary,
+    };
+    let first_new_tab = Event::Key {
+        key: Key::T,
+        physical_key: Some(Key::T),
+        pressed: true,
+        repeat: false,
+        modifiers: primary,
+    };
+    assert!(shortcut_actions_from_events(&[repeat_new_tab], &chrome.shortcuts, false).is_empty());
+    let actions = shortcut_actions_from_events(&[first_new_tab], &chrome.shortcuts, false);
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].id().as_str(), ids::TAB_NEW_LAUNCHER);
+
+    let mut alt = Modifiers::NONE;
+    alt.alt = true;
+    let repeat_roll = Event::Key {
+        key: Key::R,
+        physical_key: Some(Key::R),
+        pressed: true,
+        repeat: true,
+        modifiers: alt,
+    };
+    assert!(shortcut_actions_from_events(&[repeat_roll], &chrome.shortcuts, false).is_empty());
+    assert!(!shortcut_allows_repeat(ids::TAB_NEW_LAUNCHER));
+    assert!(!shortcut_allows_repeat(ids::VIEW_TOGGLE_ROLL_LOCK));
+    assert!(shortcut_allows_repeat(ids::EDIT_UNDO));
+    assert!(shortcut_allows_repeat(ids::VIEW_NUDGE_LAYER_UP));
+
+    let repeat_undo = Event::Key {
+        key: Key::Z,
+        physical_key: Some(Key::Z),
+        pressed: true,
+        repeat: true,
+        modifiers: primary,
+    };
+    let undo = shortcut_actions_from_events(&[repeat_undo], &chrome.shortcuts, false);
+    assert_eq!(undo[0].id().as_str(), ids::EDIT_UNDO);
 }
 
 #[test]

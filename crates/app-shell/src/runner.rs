@@ -5,9 +5,7 @@ use std::sync::Arc;
 use app_core::AppCore;
 use app_core::ViewportMode;
 use app_render::{Renderer, RendererConfig, ScreenDescriptor, logical_rect_to_physical};
-use app_ui::{
-    ShellChrome, WindowChromeRequest, alt_held_in_events, draw_shell, suppress_alt_text_events,
-};
+use app_ui::{ShellChrome, WindowChromeRequest, draw_shell, suppress_alt_text_events};
 use tracing::{error, info};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -19,7 +17,10 @@ use crate::config::ShellConfig;
 use crate::demo::route_actions;
 use crate::error::ShellError;
 use crate::host::{HostApp, HostFrame};
-use crate::input::{PointerSample, ViewportDragGate, point_in_rect, viewport_navigation_allowed};
+use crate::input::{
+    PointerSample, ViewportDragGate, point_in_rect, reset_alt_held_on_focus,
+    viewport_navigation_allowed,
+};
 use crate::logging::init_logging;
 
 fn discard_textures(mut delta: egui::TexturesDelta) {
@@ -110,8 +111,16 @@ impl<A: HostApp> Runner<A> {
         };
 
         let mut raw_input = egui_state.take_egui_input(&window);
-        self.alt_held = alt_held_in_events(&raw_input.events, self.alt_held);
-        suppress_alt_text_events(&mut raw_input.events, self.alt_held);
+        if raw_input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::WindowFocused(false)))
+        {
+            reset_alt_held_on_focus(false, &mut self.alt_held);
+        }
+        // egui 0.38 `RawInput` has no top-level modifiers field; Alt state is
+        // tracked incrementally from this frame's events.
+        suppress_alt_text_events(&mut raw_input.events, &mut self.alt_held);
         let mut host_actions = Vec::new();
         let mut shell_output = app_ui::ShellFrameOutput::default();
         let nav_allowed = match self.last_viewport_rect {
@@ -303,6 +312,13 @@ impl<A: HostApp> ApplicationHandler for Runner<A> {
             return;
         };
 
+        if let WindowEvent::Focused(focused) = event {
+            reset_alt_held_on_focus(focused, &mut self.alt_held);
+            if !focused {
+                self.drag_gate.on_release();
+            }
+        }
+
         if let Some(egui_state) = self.egui_state.as_mut() {
             let response = egui_state.on_window_event(&window, &event);
             if response.repaint {
@@ -314,6 +330,7 @@ impl<A: HostApp> ApplicationHandler for Runner<A> {
                     WindowEvent::CloseRequested
                         | WindowEvent::RedrawRequested
                         | WindowEvent::Resized(_)
+                        | WindowEvent::Focused(_)
                 )
             {
                 return;

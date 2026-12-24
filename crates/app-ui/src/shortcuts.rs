@@ -232,27 +232,100 @@ impl ShortcutRegistry {
     }
 }
 
-/// Drop text events produced by Alt/Option chords so macOS dead-keys (`œ`/`®`/`ƒ`)
-/// never reach cell or formula editors. Call while Alt is held.
-pub fn suppress_alt_text_events(events: &mut Vec<Event>, alt_held: bool) {
-    if !alt_held {
-        return;
-    }
-    events.retain(|event| !matches!(event, Event::Text(_)));
+/// Drop `Text` / `Ime` events produced while Alt/Option is held, tracking the
+/// modifier in event order so a same-frame release does not leak earlier
+/// dead-key characters (`œ`/`®`/`ƒ`) and does not swallow text typed after
+/// Option is released.
+///
+/// Korean/CJK IME events pass through unchanged whenever Alt is not held.
+/// Suppression is independent of egui keyboard focus: Option dead-keys must
+/// not enter cells or formula editors. Global shortcuts are still gated by
+/// [`egui::Context::egui_wants_keyboard_input`] in the shell chrome.
+pub fn suppress_alt_text_events(events: &mut Vec<Event>, alt_held: &mut bool) {
+    events.retain(|event| match event {
+        Event::WindowFocused(false) => {
+            *alt_held = false;
+            true
+        }
+        Event::ModifiersChanged(modifiers) => {
+            *alt_held = modifiers.alt;
+            true
+        }
+        Event::Key { modifiers, .. } => {
+            *alt_held = modifiers.alt;
+            true
+        }
+        Event::Text(_) | Event::Ime(_) => !*alt_held,
+        _ => true,
+    });
 }
 
-/// True when any event in this frame reports Alt/Option as held.
+/// Final Alt/Option state after walking `events` in order from `previously_held`.
 pub fn alt_held_in_events(events: &[Event], previously_held: bool) -> bool {
     let mut held = previously_held;
     for event in events {
-        if let Event::ModifiersChanged(modifiers) = event {
-            held = modifiers.alt;
-        }
-        if let Event::Key { modifiers, .. } = event {
-            held = modifiers.alt;
+        match event {
+            Event::WindowFocused(false) => held = false,
+            Event::ModifiersChanged(modifiers) => held = modifiers.alt,
+            Event::Key { modifiers, .. } => held = modifiers.alt,
+            _ => {}
         }
     }
     held
+}
+
+/// Discrete toggle/tab shortcuts ignore OS key-repeat. Undo/redo and continuous
+/// Alt-layer navigation (`↑`/`↓`, `Q`/`E`) stay repeatable.
+pub fn shortcut_allows_repeat(action: &str) -> bool {
+    matches!(
+        action,
+        app_core::action::ids::EDIT_UNDO
+            | app_core::action::ids::EDIT_REDO
+            | app_core::action::ids::VIEW_NUDGE_LAYER_UP
+            | app_core::action::ids::VIEW_NUDGE_LAYER_DOWN
+            | app_core::action::ids::VIEW_ROLL_CCW
+            | app_core::action::ids::VIEW_ROLL_CW
+    )
+}
+
+/// Collect shortcut actions from a frame's key events.
+///
+/// When `wants_keyboard_input` is true, no global shortcuts fire. Repeat
+/// presses are ignored unless [`shortcut_allows_repeat`] is true for the action.
+pub fn shortcut_actions_from_events(
+    events: &[Event],
+    registry: &ShortcutRegistry,
+    wants_keyboard_input: bool,
+) -> Vec<app_core::Action> {
+    if wants_keyboard_input {
+        return Vec::new();
+    }
+    let mut actions = Vec::new();
+    for event in events {
+        if let Event::Key {
+            key,
+            pressed: true,
+            repeat,
+            modifiers,
+            ..
+        } = event
+            && let Some(shortcut) = registry.match_press(*key, *modifiers)
+        {
+            if *repeat && !shortcut_allows_repeat(&shortcut.action) {
+                continue;
+            }
+            let action = if let Some(payload) = shortcut.payload {
+                app_core::Action::with_value(
+                    shortcut.action.clone(),
+                    app_core::ActionValue::Integer(payload),
+                )
+            } else {
+                app_core::Action::new(shortcut.action.clone())
+            };
+            actions.push(action);
+        }
+    }
+    actions
 }
 
 /// Foundation shortcut table used by [`crate::ShellChrome::foundation_default`].

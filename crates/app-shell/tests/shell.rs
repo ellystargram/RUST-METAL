@@ -2,7 +2,7 @@
 
 use app_core::{AccentColor, Action, AppCore, DocumentKindDescriptor, TabKind, action::ids};
 use app_shell::{
-    DemoApp, PointerSample, ShellConfig, ViewportDragGate, route_actions,
+    DemoApp, PointerSample, ShellConfig, ViewportDragGate, reset_alt_held_on_focus, route_actions,
     suppress_global_shortcuts, viewport_navigation_allowed,
 };
 use app_ui::ShellChrome;
@@ -179,4 +179,19 @@ fn focus_and_pointer_gating() {
     gate.on_release();
     gate.on_press(true, true);
     assert!(!gate.drag_started_in_viewport());
+}
+
+#[test]
+fn focus_loss_resets_alt_held() {
+    let mut alt_held = true;
+    reset_alt_held_on_focus(false, &mut alt_held);
+    assert!(!alt_held);
+
+    let mut still_held = true;
+    reset_alt_held_on_focus(true, &mut still_held);
+    assert!(still_held);
+
+    let mut events = vec![egui::Event::Text("a".into())];
+    app_ui::suppress_alt_text_events(&mut events, &mut alt_held);
+    assert_eq!(events, vec![egui::Event::Text("a".into())]);
 }

@@ -5,6 +5,16 @@ pub fn suppress_global_shortcuts(egui_wants_keyboard_input: bool) -> bool {
     egui_wants_keyboard_input
 }
 
+/// Clear sticky Alt/Option state when the window loses focus.
+///
+/// `Alt+Tab` can drop the window before a `ModifiersChanged` release arrives.
+/// Leaving `alt_held` true would swallow ordinary typing after focus returns.
+pub fn reset_alt_held_on_focus(focused: bool, alt_held: &mut bool) {
+    if !focused {
+        *alt_held = false;
+    }
+}
+
 /// Pointer sample used to decide whether a drag may drive the host viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerSample {

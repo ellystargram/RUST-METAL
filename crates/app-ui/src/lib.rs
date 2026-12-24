@@ -33,7 +33,7 @@ pub use pills::{FormulaPill, StatusPill, StatusPillAction};
 pub use ribbon::{RibbonCollapse, RibbonGroup, RibbonIsland};
 pub use shortcuts::{
     Shortcut, ShortcutRegistry, alt_held_in_events, bind_foundation_shortcuts, parse_key,
-    suppress_alt_text_events,
+    shortcut_actions_from_events, shortcut_allows_repeat, suppress_alt_text_events,
 };
 pub use status::StatusBarModel;
 pub use theme::{
@@ -269,27 +269,13 @@ pub fn draw_shell(
 }
 
 fn collect_shortcuts(ctx: &Context, chrome: &mut ShellChrome) {
-    if ctx.egui_wants_keyboard_input() {
-        return;
-    }
+    let wants_keyboard_input = ctx.egui_wants_keyboard_input();
     ctx.input(|input| {
-        for event in &input.events {
-            if let egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } = event
-                && let Some(shortcut) = chrome.shortcuts.match_press(*key, *modifiers)
-            {
-                let action = if let Some(payload) = shortcut.payload {
-                    Action::with_value(shortcut.action.clone(), ActionValue::Integer(payload))
-                } else {
-                    Action::new(shortcut.action.clone())
-                };
-                chrome.pending_actions.push(action);
-            }
-        }
+        chrome.pending_actions.extend(shortcut_actions_from_events(
+            &input.events,
+            &chrome.shortcuts,
+            wants_keyboard_input,
+        ));
     });
 }
 

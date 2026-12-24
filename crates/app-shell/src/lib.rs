@@ -19,8 +19,8 @@ pub use demo::{DemoApp, route_actions};
 pub use error::ShellError;
 pub use host::{HostApp, HostFrame, dispatch_to_core};
 pub use input::{
-    PointerSample, ViewportDragGate, point_in_rect, suppress_global_shortcuts,
-    viewport_navigation_allowed,
+    PointerSample, ViewportDragGate, point_in_rect, reset_alt_held_on_focus,
+    suppress_global_shortcuts, viewport_navigation_allowed,
 };
 pub use logging::init_logging;
 pub use runner::run_app;
