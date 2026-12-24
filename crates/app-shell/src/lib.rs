@@ -3,6 +3,9 @@
 //! Downstream apps depend on this crate as a library and call [`run_app`] with
 //! a [`HostApp`] implementation. The optional `rust-metal` binary opens a demo
 //! window titled `RUST-METAL` for smoke testing.
+//!
+//! [`run_app`] installs Korean-capable egui fonts once on the shell context
+//! before the first frame.
 
 #![deny(missing_docs)]
 

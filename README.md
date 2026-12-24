@@ -122,4 +122,4 @@ Linux 스모크 테스트에는 `DISPLAY` 또는 `WAYLAND_DISPLAY`, Vulkan 어�
 - [docs/adr/0001-two-repo-and-stack.md](docs/adr/0001-two-repo-and-stack.md) — 스택과 저장소 분리 이유
 - [docs/ci.md](docs/ci.md) — CI 매트릭스 계획
 
-라이선스: [MIT](LICENSE)
+라이선스: 코드는 [MIT](LICENSE)입니다. 번들 한글 글꼴 Pretendard v1.3.9는 SIL Open Font License 1.1이며, 자세한 내용은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)를 참고합니다.
