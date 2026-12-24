@@ -30,9 +30,9 @@
 
 1. `winit` delivers a `RedrawRequested` event.
 2. `egui-winit` converts window input into `RawInput`.
-3. `app-ui::draw_shell` paints menus, toolbar, panel slots, and the status bar, then the host `HostApp::ui` fills the central viewport.
-4. Chrome and host actions are routed: panel/theme toggles stay in the shell; other actions go to `AppCore::dispatch` (modules, then command handlers, then undo history).
-5. `app-render::Renderer` clears the swapchain, optionally runs `ViewportPass`, then draws the egui overlay and presents.
+3. `app-ui::draw_shell` paints the dedicated titlebar, tab bar, launcher or host viewport, and floating glass islands, then the host `HostApp::ui` fills a document viewport.
+4. Chrome and host actions are routed: theme, tab, and drawer-pin actions stay in the shell; other actions go to `AppCore::dispatch` (modules, then command handlers, then undo history).
+5. `app-render::Renderer` clears the swapchain, optionally runs `ViewportPass` when the active tab is `ViewportMode::Custom3D`, then draws the egui overlay and presents.
 
 ## Extension hooks for host apps
 

@@ -1,8 +1,8 @@
 //! Standalone demo host used by the `rust-metal` binary.
 
 use app_core::{
-    Action, AppCore, AppModule, AppState, CommandDispatcher, CommandOutcome, CoreError,
-    HistoryEntry, ModuleId, action::ids,
+    AccentColor, Action, AppCore, AppModule, AppState, CommandDispatcher, CommandOutcome,
+    CoreError, DocumentKindDescriptor, HistoryEntry, ModuleId, action::ids,
 };
 use app_ui::ShellChrome;
 use egui::Ui;
@@ -54,6 +54,16 @@ impl HostApp for DemoApp {
     fn on_start(&mut self, core: &mut AppCore) -> Result<(), ShellError> {
         core.register_module(Box::new(DemoModule))
             .map_err(|err| ShellError::Host(err.to_string()))
+    }
+
+    fn document_kinds(&self) -> Vec<DocumentKindDescriptor> {
+        vec![DocumentKindDescriptor::new(
+            "demo",
+            "Demo",
+            "icon.demo",
+            "Foundation counter document",
+            AccentColor::new("#4B5563", "#D1D5DB"),
+        )]
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut HostFrame<'_>) {

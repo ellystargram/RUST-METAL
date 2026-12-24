@@ -15,7 +15,7 @@ use winit::window::Window;
 
 use crate::backend::{clamp_surface_size, native_backends, preferred_present_mode};
 use crate::error::RenderError;
-use crate::viewport::{ViewportFrame, ViewportPass};
+use crate::viewport::{ViewportFrame, ViewportPass, clamp_viewport_rect, full_surface_rect};
 
 /// Creation options for [`Renderer`].
 #[derive(Clone, Debug)]
@@ -184,12 +184,17 @@ impl Renderer {
     }
 
     /// Render one frame: clear, optional host viewport, then egui overlay.
+    ///
+    /// `viewport_rect` is a physical `[x, y, width, height]` rectangle. When
+    /// `viewport` is `None` the host pass is skipped (launcher / `ViewportMode::None`).
+    /// Offscreen backdrop blur is deferred and is not part of this path.
     pub fn render(
         &mut self,
         paint_jobs: &[ClippedPrimitive],
         screen: &ScreenDescriptor,
         textures_delta: &egui::TexturesDelta,
         viewport: Option<&mut dyn ViewportPass>,
+        viewport_rect: Option<[u32; 4]>,
     ) -> Result<(), RenderError> {
         if self.config.width == 0 || self.config.height == 0 {
             return Err(RenderError::ZeroSizedSurface);
@@ -250,6 +255,12 @@ impl Renderer {
 
         if let Some(pass) = viewport {
             pass.prepare(&self.device, &self.queue);
+            let rect = clamp_viewport_rect(
+                viewport_rect
+                    .unwrap_or_else(|| full_surface_rect(self.config.width, self.config.height)),
+                self.config.width,
+                self.config.height,
+            );
             let frame_info = ViewportFrame {
                 device: &self.device,
                 queue: &self.queue,
@@ -257,8 +268,11 @@ impl Renderer {
                 format: self.config.format,
                 width: self.config.width,
                 height: self.config.height,
+                viewport_rect: rect,
             };
-            pass.paint(&mut encoder, &frame_info);
+            if rect[2] > 0 && rect[3] > 0 {
+                pass.paint(&mut encoder, &frame_info);
+            }
         }
 
         let user_buffers = self.egui_renderer.update_buffers(

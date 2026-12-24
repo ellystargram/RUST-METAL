@@ -14,7 +14,10 @@ mod viewport;
 pub use backend::{clamp_surface_size, native_backends, preferred_present_mode};
 pub use error::RenderError;
 pub use renderer::{RenderContext, Renderer, RendererConfig};
-pub use viewport::{ClearViewportPass, ViewportPass};
+pub use viewport::{
+    ClearViewportPass, ViewportFrame, ViewportPass, clamp_viewport_rect, full_surface_rect,
+    logical_rect_to_physical,
+};
 
 /// Re-export of the wgpu crate used by this renderer so hosts can match versions.
 pub use wgpu;

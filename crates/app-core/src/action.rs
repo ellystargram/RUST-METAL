@@ -97,10 +97,41 @@ pub mod ids {
     pub const VIEW_TOGGLE_INSPECTOR: &str = "view.toggle_inspector";
     /// Toggle the project panel.
     pub const VIEW_TOGGLE_PROJECT: &str = "view.toggle_project";
-    /// Toggle dark/light theme.
+    /// Toggle dark/light theme. Invoked only by the titlebar `[☾]` button.
     pub const VIEW_TOGGLE_THEME: &str = "view.toggle_theme";
     /// Increment the demo counter (undoable).
     pub const DEMO_INCREMENT: &str = "demo.increment";
     /// Request application exit.
     pub const APP_QUIT: &str = "app.quit";
+
+    /// Open a new launcher tab.
+    pub const TAB_NEW_LAUNCHER: &str = "tab.new_launcher";
+    /// Close the active tab, falling back to a launcher when none remain.
+    pub const TAB_CLOSE_ACTIVE: &str = "tab.close_active";
+    /// Activate the next tab, wrapping at the end.
+    pub const TAB_NEXT: &str = "tab.next";
+    /// Activate the previous tab, wrapping at the start.
+    pub const TAB_PREV: &str = "tab.prev";
+    /// Activate a tab by 1-based index (`ActionValue::Integer`).
+    pub const TAB_ACTIVATE_INDEX: &str = "tab.activate_index";
+    /// Create a document from the launcher (`ActionValue::Text` kind id).
+    pub const DOC_CREATE: &str = "doc.create";
+    /// Toggle viewport roll lock.
+    pub const VIEW_TOGGLE_ROLL_LOCK: &str = "view.toggle_roll_lock";
+    /// Reset viewport roll to the horizon without changing lock state.
+    pub const VIEW_RESET_ROLL: &str = "view.reset_roll";
+    /// Nudge the stacked layer/index upward (`Alt+Up`).
+    pub const VIEW_NUDGE_LAYER_UP: &str = "view.nudge_layer_up";
+    /// Nudge the stacked layer/index downward (`Alt+Down`).
+    pub const VIEW_NUDGE_LAYER_DOWN: &str = "view.nudge_layer_down";
+    /// Step roll counter-clockwise (`Alt+Q`) when roll is unlocked.
+    pub const VIEW_ROLL_CCW: &str = "view.roll_ccw";
+    /// Step roll clockwise (`Alt+E`) when roll is unlocked.
+    pub const VIEW_ROLL_CW: &str = "view.roll_cw";
+    /// Frame the current selection in the viewport (`Alt+F`).
+    pub const VIEW_FIT_SELECTION: &str = "view.fit_selection";
+    /// Pin or unpin the left hover-peek drawer.
+    pub const VIEW_PIN_LEFT_DRAWER: &str = "view.pin_left_drawer";
+    /// Pin or unpin the right hover-peek drawer.
+    pub const VIEW_PIN_RIGHT_DRAWER: &str = "view.pin_right_drawer";
 }

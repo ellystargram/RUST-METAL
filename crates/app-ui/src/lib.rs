@@ -1,45 +1,86 @@
 //! egui shell chrome for RUST-METAL hosts.
 //!
-//! This crate draws menus, toolbars, dockable panel slots, and a status bar.
-//! It depends on `app-core` action ids and on `egui`, and stays decoupled from
-//! `wgpu`, `winit`, and host document internals.
+//! This crate draws the split titlebar and tab bar, launcher, floating glass
+//! islands, and theme/shortcut registries. It depends on `app-core` action ids
+//! and on `egui`, and stays decoupled from `wgpu`, `winit`, and host internals.
 
 #![deny(missing_docs)]
 
+mod chrome;
+mod drawers;
+mod glass;
+mod hover_pan;
+mod launcher;
 mod menu;
 mod panels;
+mod pills;
+mod ribbon;
 mod shortcuts;
 mod status;
 mod theme;
 mod toolbar;
 
+pub use chrome::{ShellFrameOutput, WindowChromeRequest, tab_uses_accent};
+pub use drawers::{COLLAPSE_DELAY_SECS, DrawerLayout, DrawerSide, HoverPeekDrawer};
+pub use hover_pan::{DEADZONE_FRACTION, EDGE_FRACTION, hover_pan_delta, pan_hints};
+pub use launcher::{
+    LauncherLayout, LauncherModel, RecentDocument, RecentViewMode, TemplateCard, cards_for_kind,
+    launcher_layout,
+};
 pub use menu::{MenuBarModel, MenuItem};
 pub use panels::{PanelLayout, PanelSlot};
-pub use shortcuts::{Shortcut, ShortcutRegistry};
+pub use pills::{FormulaPill, StatusPill, StatusPillAction};
+pub use ribbon::{RibbonCollapse, RibbonGroup, RibbonIsland};
+pub use shortcuts::{
+    Shortcut, ShortcutRegistry, alt_held_in_events, bind_foundation_shortcuts, parse_key,
+    suppress_alt_text_events,
+};
 pub use status::StatusBarModel;
-pub use theme::{ThemeKind, ThemeRegistry};
+pub use theme::{
+    ThemeKind, ThemeRegistry, ThemeTokens, parse_hex_color, tokens_for, tokens_for_tab,
+};
 pub use toolbar::{ToolbarItem, ToolbarModel};
 
-use app_core::Action;
+use app_core::{Action, ActionValue, DocumentKindDescriptor, TabWorkspace, ViewportMode};
 use egui::{Context, Ui};
+
+use chrome::{tabbar_ui, titlebar_ui, viewport_overlays};
+use launcher::launcher_ui;
+use shortcuts::bind_foundation_shortcuts as bind_shortcuts;
 
 /// Mutable chrome state owned by the shell runner or a host app.
 #[derive(Clone, Debug)]
 pub struct ShellChrome {
-    /// Top menu model.
+    /// App menu model shown from the `[☰]` button.
     pub menu: MenuBarModel,
-    /// Toolbar model.
+    /// Legacy toolbar model kept for hosts that still populate it.
     pub toolbar: ToolbarModel,
-    /// Dockable panel visibility.
+    /// Dockable panel visibility (legacy slots; drawers replace the visual).
     pub panels: PanelLayout,
-    /// Status bar model.
+    /// Status bar model (legacy; status pill is preferred on 3D tabs).
     pub status: StatusBarModel,
     /// Active theme.
     pub theme: ThemeKind,
     /// Keyboard shortcuts mapped onto action ids.
     pub shortcuts: ShortcutRegistry,
+    /// Tab workspace. Starts with a single launcher tab.
+    pub tabs: TabWorkspace,
+    /// Launcher recent documents and templates.
+    pub launcher: LauncherModel,
+    /// Single-row ribbon island.
+    pub ribbon: RibbonIsland,
+    /// Hover-panning offset for the expanded ribbon group.
+    pub ribbon_offset: f32,
+    /// Left/right hover-peek drawers.
+    pub drawers: DrawerLayout,
+    /// Bottom formula pill.
+    pub formula: FormulaPill,
+    /// Bottom status/mode pill.
+    pub status_pill: StatusPill,
+    /// Application name used in the titlebar.
+    pub app_name: String,
     /// Actions emitted by chrome widgets during the last frame.
-    pending_actions: Vec<Action>,
+    pub(crate) pending_actions: Vec<Action>,
 }
 
 impl Default for ShellChrome {
@@ -52,21 +93,7 @@ impl ShellChrome {
     /// Default chrome used by the RUST-METAL demo and as a starting point for hosts.
     pub fn foundation_default() -> Self {
         let mut shortcuts = ShortcutRegistry::new();
-        shortcuts.bind(Shortcut::ctrl("z"), app_core::action::ids::EDIT_UNDO);
-        shortcuts.bind(Shortcut::ctrl_shift("z"), app_core::action::ids::EDIT_REDO);
-        shortcuts.bind(Shortcut::ctrl("y"), app_core::action::ids::EDIT_REDO);
-        shortcuts.bind(
-            Shortcut::ctrl("i"),
-            app_core::action::ids::VIEW_TOGGLE_INSPECTOR,
-        );
-        shortcuts.bind(
-            Shortcut::ctrl("b"),
-            app_core::action::ids::VIEW_TOGGLE_PROJECT,
-        );
-        shortcuts.bind(
-            Shortcut::ctrl("t"),
-            app_core::action::ids::VIEW_TOGGLE_THEME,
-        );
+        bind_shortcuts(&mut shortcuts);
 
         Self {
             menu: MenuBarModel::foundation_default(),
@@ -75,7 +102,30 @@ impl ShellChrome {
             status: StatusBarModel::new("Ready"),
             theme: ThemeKind::Dark,
             shortcuts,
+            tabs: TabWorkspace::new(),
+            launcher: LauncherModel::default(),
+            ribbon: RibbonIsland::new(),
+            ribbon_offset: 0.0,
+            drawers: DrawerLayout::default(),
+            formula: FormulaPill::default(),
+            status_pill: StatusPill::default(),
+            app_name: "RUST-METAL".into(),
             pending_actions: Vec::new(),
+        }
+    }
+
+    /// Register a host document kind on the workspace.
+    pub fn register_kind(&mut self, descriptor: DocumentKindDescriptor) {
+        self.tabs.kinds_mut().register(descriptor);
+    }
+
+    /// Titlebar caption: app name plus the active tab title.
+    pub fn window_title(&self) -> String {
+        let tab = self.tabs.active();
+        if tab.kind().is_launcher() {
+            self.app_name.clone()
+        } else {
+            format!("{} - {}", self.app_name, tab.display_title())
         }
     }
 
@@ -89,7 +139,8 @@ impl ShellChrome {
         self.pending_actions.push(action);
     }
 
-    /// Apply a chrome-local action (panel/theme toggles) and return whether it was consumed.
+    /// Apply a chrome-local action (theme, drawer pins, tab lifecycle) and
+    /// return whether it was consumed.
     pub fn apply_chrome_action(&mut self, action: &Action) -> bool {
         match action.id().as_str() {
             app_core::action::ids::VIEW_TOGGLE_INSPECTOR => {
@@ -104,76 +155,142 @@ impl ShellChrome {
                 self.theme = self.theme.toggled();
                 true
             }
+            app_core::action::ids::VIEW_PIN_LEFT_DRAWER => {
+                self.drawers.left.toggle_pin();
+                true
+            }
+            app_core::action::ids::VIEW_PIN_RIGHT_DRAWER => {
+                self.drawers.right.toggle_pin();
+                true
+            }
+            app_core::action::ids::TAB_NEW_LAUNCHER => {
+                self.tabs.open_launcher();
+                true
+            }
+            app_core::action::ids::TAB_CLOSE_ACTIVE => {
+                let _ = self.tabs.close_active();
+                true
+            }
+            app_core::action::ids::TAB_NEXT => {
+                self.tabs.activate_next();
+                true
+            }
+            app_core::action::ids::TAB_PREV => {
+                self.tabs.activate_prev();
+                true
+            }
+            app_core::action::ids::TAB_ACTIVATE_INDEX => {
+                if let ActionValue::Integer(index) = action.value() {
+                    let _ = self.tabs.activate_index(*index as usize);
+                }
+                true
+            }
+            app_core::action::ids::DOC_CREATE => {
+                if let ActionValue::Text(kind) = action.value() {
+                    let label = self
+                        .tabs
+                        .kinds()
+                        .get(&app_core::DocumentKindId::from(kind.as_str()))
+                        .map(|descriptor| descriptor.label.clone())
+                        .unwrap_or_else(|| kind.clone());
+                    let count = self
+                        .tabs
+                        .tabs()
+                        .iter()
+                        .filter(|tab| matches!(tab.kind(), app_core::TabKind::Document { .. }))
+                        .count()
+                        + 1;
+                    let _ = self.tabs.create_document(
+                        app_core::DocumentKindId::from(kind.as_str()),
+                        format!("{label} {count}"),
+                    );
+                }
+                true
+            }
             _ => false,
         }
     }
 }
 
 /// Draw the standard shell chrome and invoke `content` for the host viewport.
-pub fn draw_shell(ui: &mut Ui, chrome: &mut ShellChrome, mut content: impl FnMut(&mut Ui)) {
+pub fn draw_shell(
+    ui: &mut Ui,
+    chrome: &mut ShellChrome,
+    mut content: impl FnMut(&mut Ui),
+) -> ShellFrameOutput {
     ThemeRegistry::apply(ui.ctx(), chrome.theme);
     collect_shortcuts(ui.ctx(), chrome);
 
-    egui::Panel::top("rm.menu").show(ui, |ui| {
-        chrome.menu.ui(ui, &mut chrome.pending_actions);
-    });
-    egui::Panel::top("rm.toolbar")
+    let mut output = ShellFrameOutput::default();
+    let tokens = tokens_for(chrome);
+
+    egui::Panel::top("rm.titlebar")
         .resizable(false)
         .show(ui, |ui| {
-            chrome.toolbar.ui(ui, &mut chrome.pending_actions);
+            titlebar_ui(ui, chrome, &mut output);
         });
-    egui::Panel::bottom("rm.status")
+    egui::Panel::top("rm.tabbar")
         .resizable(false)
         .show(ui, |ui| {
-            chrome.status.ui(ui);
+            tabbar_ui(ui, chrome, &tokens, &mut output);
         });
-    if chrome.panels.left.visible {
-        egui::Panel::left("rm.left")
-            .resizable(true)
-            .default_size(chrome.panels.left.size)
-            .show(ui, |ui| {
-                ui.heading(&chrome.panels.left.title);
-                ui.separator();
-                ui.label("Host panel slot");
-            });
+
+    let viewport_mode = chrome.tabs.viewport_mode();
+    let launcher = chrome.tabs.active().kind().is_launcher();
+
+    if launcher || viewport_mode == ViewportMode::None {
+        egui::CentralPanel::default().show(ui, |ui| {
+            if launcher {
+                launcher_ui(
+                    ui,
+                    &mut chrome.launcher,
+                    chrome.tabs.kinds(),
+                    &tokens,
+                    &mut chrome.pending_actions,
+                );
+            } else {
+                content(ui);
+            }
+        });
+    } else {
+        let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
+        let response = panel.show(ui, |ui| {
+            content(ui);
+        });
+        let rect = response.response.rect;
+        output.viewport_rect = Some(rect);
+        viewport_overlays(ui, chrome, &tokens, rect, &mut output);
     }
-    if chrome.panels.right.visible {
-        egui::Panel::right("rm.right")
-            .resizable(true)
-            .default_size(chrome.panels.right.size)
-            .show(ui, |ui| {
-                ui.heading(&chrome.panels.right.title);
-                ui.separator();
-                ui.label("Inspector slot");
-            });
+
+    if ui.ctx().is_pointer_over_egui() && output.viewport_rect.is_none() {
+        output.chrome_owns_pointer = true;
     }
-    if chrome.panels.bottom.visible {
-        egui::Panel::bottom("rm.bottom_panel")
-            .resizable(true)
-            .default_size(chrome.panels.bottom.size)
-            .show(ui, |ui| {
-                ui.heading(&chrome.panels.bottom.title);
-            });
-    }
-    egui::CentralPanel::default().show(ui, |ui| {
-        content(ui);
-    });
+    output
 }
 
 fn collect_shortcuts(ctx: &Context, chrome: &mut ShellChrome) {
+    if ctx.egui_wants_keyboard_input() {
+        return;
+    }
     ctx.input(|input| {
-        for shortcut in chrome.shortcuts.iter() {
-            if input.key_pressed(shortcut.key) && modifiers_match(input.modifiers, shortcut) {
-                chrome
-                    .pending_actions
-                    .push(Action::new(shortcut.action.clone()));
+        for event in &input.events {
+            if let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+                && let Some(shortcut) = chrome.shortcuts.match_press(*key, *modifiers)
+            {
+                let action = if let Some(payload) = shortcut.payload {
+                    Action::with_value(shortcut.action.clone(), ActionValue::Integer(payload))
+                } else {
+                    Action::new(shortcut.action.clone())
+                };
+                chrome.pending_actions.push(action);
             }
         }
     });
-}
-
-fn modifiers_match(mods: egui::Modifiers, shortcut: &Shortcut) -> bool {
-    mods.command == shortcut.command && mods.shift == shortcut.shift && mods.alt == shortcut.alt
 }
 
 /// Run one headless egui frame. Useful for unit tests without a window.

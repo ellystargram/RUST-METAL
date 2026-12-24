@@ -36,4 +36,13 @@ pub enum CoreError {
         /// Human-readable failure reason.
         reason: String,
     },
+    /// The requested document kind is not registered.
+    #[error("document kind `{0}` is not registered")]
+    UnknownDocumentKind(String),
+    /// The requested tab id is not open.
+    #[error("tab `{0}` is not open")]
+    UnknownTab(String),
+    /// A 1-based tab index is outside the open tab strip.
+    #[error("tab index `{0}` is out of range")]
+    TabIndexOutOfRange(usize),
 }
