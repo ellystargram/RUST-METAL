@@ -1,14 +1,17 @@
 //! Headless-safe renderer helper tests (no window or GPU required).
 
 use app_render::{ClearViewportPass, clamp_surface_size, native_backends, preferred_present_mode};
-use wgpu::{Backends, PresentMode};
+use wgpu::PresentMode;
 
 #[test]
-fn linux_backend_is_vulkan() {
+fn native_backend_matches_current_os() {
     let backends = native_backends();
     #[cfg(target_os = "linux")]
-    assert_eq!(backends, Backends::VULKAN);
-    #[cfg(not(target_os = "linux"))]
+    assert_eq!(backends, wgpu::Backends::VULKAN);
+    #[cfg(target_os = "macos")]
+    assert_eq!(backends, wgpu::Backends::METAL);
+    #[cfg(target_os = "windows")]
+    assert!(backends.contains(wgpu::Backends::DX12));
     assert!(!backends.is_empty());
 }
 

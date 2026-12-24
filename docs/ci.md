@@ -12,6 +12,8 @@ The workflow in `.github/workflows/ci.yml` runs on every push and pull request.
 
 All jobs install the toolchain from `rust-toolchain.toml` (`1.100.1` with `rustfmt` and `clippy`).
 
+Windows checkouts keep LF line endings (`.gitattributes` plus `core.autocrlf=false`) so `cargo fmt --check` matches `newline_style = "Unix"`.
+
 ## Linux packages
 
 Headless compile/test needs the same development headers as a local Linux build:
