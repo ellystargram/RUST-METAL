@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use app_core::AppCore;
-use app_render::{Renderer, RendererConfig, ScreenDescriptor};
-use app_ui::{ShellChrome, draw_shell};
+use app_core::ViewportMode;
+use app_render::{Renderer, RendererConfig, ScreenDescriptor, logical_rect_to_physical};
+use app_ui::{ShellChrome, WindowChromeRequest, draw_shell, suppress_alt_text_events};
 use tracing::{error, info};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -16,6 +17,10 @@ use crate::config::ShellConfig;
 use crate::demo::route_actions;
 use crate::error::ShellError;
 use crate::host::{HostApp, HostFrame};
+use crate::input::{
+    PointerSample, ViewportDragGate, point_in_rect, reset_alt_held_on_focus,
+    viewport_navigation_allowed,
+};
 use crate::logging::init_logging;
 
 fn discard_textures(mut delta: egui::TexturesDelta) {
@@ -31,6 +36,12 @@ pub fn run_app(config: ShellConfig, mut app: impl HostApp + 'static) -> Result<(
     let mut core = AppCore::new();
     app.on_start(&mut core)?;
 
+    let mut chrome = ShellChrome::foundation_default();
+    chrome.app_name = config.title.clone();
+    for kind in app.document_kinds() {
+        chrome.register_kind(kind);
+    }
+
     let event_loop = EventLoop::new().map_err(|err| ShellError::EventLoop(err.to_string()))?;
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
 
@@ -38,12 +49,18 @@ pub fn run_app(config: ShellConfig, mut app: impl HostApp + 'static) -> Result<(
         config,
         app,
         core,
-        chrome: ShellChrome::foundation_default(),
+        chrome,
         window: None,
         renderer: None,
         egui_ctx: egui::Context::default(),
         egui_state: None,
         error: None,
+        last_viewport_rect: None,
+        last_logical_viewport: None,
+        drag_gate: ViewportDragGate::new(),
+        chrome_owns_pointer: false,
+        pointer: PointerSample { x: 0.0, y: 0.0 },
+        alt_held: false,
     };
 
     event_loop
@@ -67,6 +84,12 @@ struct Runner<A: HostApp> {
     egui_ctx: egui::Context,
     egui_state: Option<egui_winit::State>,
     error: Option<ShellError>,
+    last_viewport_rect: Option<[u32; 4]>,
+    last_logical_viewport: Option<egui::Rect>,
+    drag_gate: ViewportDragGate,
+    chrome_owns_pointer: bool,
+    pointer: PointerSample,
+    alt_held: bool,
 }
 
 impl<A: HostApp> Runner<A> {
@@ -87,11 +110,38 @@ impl<A: HostApp> Runner<A> {
             return;
         };
 
-        let raw_input = egui_state.take_egui_input(&window);
+        let mut raw_input = egui_state.take_egui_input(&window);
+        if raw_input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::WindowFocused(false)))
+        {
+            reset_alt_held_on_focus(false, &mut self.alt_held);
+        }
+        // egui 0.38 `RawInput` has no top-level modifiers field; Alt state is
+        // tracked incrementally from this frame's events.
+        suppress_alt_text_events(&mut raw_input.events, &mut self.alt_held);
         let mut host_actions = Vec::new();
+        let mut shell_output = app_ui::ShellFrameOutput::default();
+        let nav_allowed = match self.last_viewport_rect {
+            Some(rect) => viewport_navigation_allowed(
+                rect,
+                self.pointer,
+                self.drag_gate.drag_started_in_viewport(),
+                self.chrome_owns_pointer,
+                self.drag_gate.is_dragging(),
+            ),
+            None => false,
+        };
+        let last_logical = self.last_logical_viewport;
         let output = self.egui_ctx.run_ui(raw_input, |ui| {
-            draw_shell(ui, &mut self.chrome, |ui| {
-                let mut frame = HostFrame::new(&mut self.core, &mut host_actions);
+            shell_output = draw_shell(ui, &mut self.chrome, |ui| {
+                let mut frame = HostFrame::with_viewport(
+                    &mut self.core,
+                    &mut host_actions,
+                    last_logical,
+                    nav_allowed,
+                );
                 self.app.ui(ui, &mut frame);
             });
         });
@@ -135,8 +185,49 @@ impl<A: HostApp> Runner<A> {
             pixels_per_point,
         };
 
-        let viewport = self.app.viewport_pass();
-        if let Err(err) = renderer.render(&paint_jobs, &screen, &textures_delta, viewport) {
+        for request in &shell_output.window_requests {
+            match request {
+                WindowChromeRequest::Drag => {
+                    let _ = window.drag_window();
+                }
+                WindowChromeRequest::Minimize => window.set_minimized(true),
+                WindowChromeRequest::Maximize => {
+                    window.set_maximized(!window.is_maximized());
+                }
+                WindowChromeRequest::Close => {
+                    event_loop.exit();
+                    discard_textures(textures_delta);
+                    return;
+                }
+            }
+        }
+
+        self.chrome_owns_pointer = shell_output.chrome_owns_pointer;
+        self.last_logical_viewport = shell_output.viewport_rect;
+        let physical_rect = shell_output.viewport_rect.map(|rect| {
+            logical_rect_to_physical(
+                rect.min.x,
+                rect.min.y,
+                rect.width(),
+                rect.height(),
+                pixels_per_point,
+                size.width.max(1),
+                size.height.max(1),
+            )
+        });
+        self.last_viewport_rect = physical_rect;
+        let viewport = if self.chrome.tabs.viewport_mode() == ViewportMode::Custom3D {
+            self.app.viewport_pass()
+        } else {
+            None
+        };
+        if let Err(err) = renderer.render(
+            &paint_jobs,
+            &screen,
+            &textures_delta,
+            viewport,
+            physical_rect,
+        ) {
             discard_textures(textures_delta);
             self.fail(event_loop, err.into());
             return;
@@ -151,8 +242,11 @@ impl<A: HostApp> ApplicationHandler for Runner<A> {
             return;
         }
 
+        // Provisional §10: keep OS decorations so Linux/macOS/Windows launch
+        // reliably. The in-app titlebar is drawn inside the client area.
         let attrs = Window::default_attributes()
             .with_title(self.config.title.clone())
+            .with_decorations(self.config.decorations)
             .with_inner_size(LogicalSize::new(
                 f64::from(self.config.width),
                 f64::from(self.config.height),
@@ -218,6 +312,13 @@ impl<A: HostApp> ApplicationHandler for Runner<A> {
             return;
         };
 
+        if let WindowEvent::Focused(focused) = event {
+            reset_alt_held_on_focus(focused, &mut self.alt_held);
+            if !focused {
+                self.drag_gate.on_release();
+            }
+        }
+
         if let Some(egui_state) = self.egui_state.as_mut() {
             let response = egui_state.on_window_event(&window, &event);
             if response.repaint {
@@ -229,10 +330,33 @@ impl<A: HostApp> ApplicationHandler for Runner<A> {
                     WindowEvent::CloseRequested
                         | WindowEvent::RedrawRequested
                         | WindowEvent::Resized(_)
+                        | WindowEvent::Focused(_)
                 )
             {
                 return;
             }
+        }
+
+        match &event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.pointer = PointerSample {
+                    x: position.x as f32,
+                    y: position.y as f32,
+                };
+            }
+            WindowEvent::MouseInput { state, .. } => {
+                let in_viewport = self
+                    .last_viewport_rect
+                    .is_some_and(|rect| point_in_rect(self.pointer, rect));
+                match state {
+                    winit::event::ElementState::Pressed => {
+                        self.drag_gate
+                            .on_press(in_viewport, self.chrome_owns_pointer);
+                    }
+                    winit::event::ElementState::Released => self.drag_gate.on_release(),
+                }
+            }
+            _ => {}
         }
 
         match event {

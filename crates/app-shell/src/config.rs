@@ -15,6 +15,12 @@ pub struct ShellConfig {
     pub vsync: bool,
     /// Tracing filter directive (`info`, `debug`, …). Overridden by `RUST_LOG`.
     pub log_filter: String,
+    /// Keep OS window decorations.
+    ///
+    /// Provisional §10 choice: native vs fully custom titlebars are still
+    /// undecided, so the shell keeps decorations enabled for reliable launches
+    /// on Linux, macOS, and Windows while still drawing the in-app titlebar row.
+    pub decorations: bool,
 }
 
 impl Default for ShellConfig {
@@ -25,6 +31,7 @@ impl Default for ShellConfig {
             height: 800,
             vsync: true,
             log_filter: "info".into(),
+            decorations: true,
         }
     }
 }
